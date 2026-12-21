@@ -375,12 +375,21 @@ export class IntegrationController {
         .strict(),
       body,
     );
+    await this.requireReviewerRole(req);
     return RPC.ProviderProposalResponse.toJSON(
       await this.call("decideProviderUpdate", tenant, req, {
         ...value,
         operationId,
       }),
     );
+  }
+  // Fails fast at the edge, before the gRPC round trip; integration-service
+  // re-checks this same Keycloak role authoritatively on the same request.
+  private async requireReviewerRole(req: Request) {
+    const roles = await this.auth.roles(req.headers.authorization);
+    if (!roles.includes("lawyer") && !roles.includes("firm_admin")) {
+      throw new HttpException({ error: "KEYCLOAK_ROLE_REQUIRED" }, 403);
+    }
   }
 }
 @Controller("v1/tenants/:tenantId")
@@ -452,6 +461,7 @@ export class LegalReviewController {
         .strict(),
       body,
     );
+    await this.requireReviewerRole(req);
     return CTX.TemplateResponse.toJSON(
       await this.call("decideTemplate", tenant, req, { ...value, templateId }),
     );
@@ -482,11 +492,20 @@ export class LegalReviewController {
         .strict(),
       body,
     );
+    await this.requireReviewerRole(req);
     return CTX.ReviewResponse.toJSON(
       await this.call("decideLegalReview", tenant, req, {
         ...value,
         executionId,
       }),
     );
+  }
+  // Fails fast at the edge, before the gRPC round trip; context-engine
+  // re-checks this same Keycloak role authoritatively on the same request.
+  private async requireReviewerRole(req: Request) {
+    const roles = await this.auth.roles(req.headers.authorization);
+    if (!roles.includes("lawyer") && !roles.includes("firm_admin")) {
+      throw new HttpException({ error: "KEYCLOAK_ROLE_REQUIRED" }, 403);
+    }
   }
 }

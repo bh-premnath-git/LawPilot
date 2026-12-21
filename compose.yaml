@@ -217,11 +217,19 @@ services:
     tmpfs:
     - /tmp:rw,noexec,nosuid,size=64m
   provider-router:
+    user: ${LOCAL_UID:-1000}:${LOCAL_GID:-1000}
+    volumes:
+    - ./work/tls/ca.pem:/run/lawpilot/tls/ca.pem:ro
+    - ./work/tls/provider-router.pem:/run/lawpilot/tls/service.pem:ro
+    - ./work/tls/provider-router.key:/run/lawpilot/tls/service.key:ro
     build:
       context: .
       dockerfile: services/provider-router/Dockerfile
     environment:
-      INTERNAL_HMAC_KEY: ${INTERNAL_HMAC_KEY:-legacy-disabled-placeholder-not-for-production}
+      APP_ENV: development
+      GRPC_CA_FILE: /run/lawpilot/tls/ca.pem
+      GRPC_SERVER_CERT_FILE: /run/lawpilot/tls/service.pem
+      GRPC_SERVER_KEY_FILE: /run/lawpilot/tls/service.key
     ports:
     - 127.0.0.1:8082:8082
     profiles:

@@ -14,9 +14,9 @@ This is not completion of the full roadmap. Real provider write/reconciliation t
 
 | Specification item | Current status / next acceptance work |
 |---|---|
-| P0-01 durable execution | Local mock path implemented and tested with real PostgreSQL/Temporal; external-write recovery remains dependent on provider integration; awaiting_review has no approval ingress yet |
+| P0-01 durable execution | Local mock path implemented and tested with real PostgreSQL/Temporal; external-write recovery remains dependent on provider integration; `awaiting_review` has a working approval ingress (`context-engine`'s `DecideLegalReview`, exposed via `platform-api`'s `/executions/:executionId/review`) |
 | P0-02 trusted workload identity | AI/calendar paths use mTLS with workload caller allowlists and delegated user JWT verification for calendar; production issuance/rotation and Temporal identity remain pending |
-| P0-03 authoritative approval | Pending: authenticated immutable-artifact decisions and trusted effects; keep sample approval workflow separate |
+| P0-03 authoritative approval | Implemented: Keycloak-authenticated, distinct-approver, database-grant-checked decisions for both AI draft/template review (`context-engine`) and provider writes (`integration-service`'s `ProposeProviderUpdate`/`DecideProviderUpdate`), each now also gated on the caller's Keycloak `lawyer`/`firm_admin` realm role; the unused Temporal `LawyerApprovalWorkflow` scaffold has been removed |
 | P0-04 evidence authorization | Native text resolver and transactional save/delivery checks verify current document/version/passage/hash/range plus exact quotes; generated legal prose/semantic claim evaluation remain blocked |
 | P0-05 contract governance | Generated Go/TS/Python gRPC clients, Buf wire/JSON checks and generation drift CI added; broader provider/event contract governance remains pending |
 | P0-06 migrations/recovery | Forward SQL 005 and local role separation added; version runner, checksums, production role provisioning, restore/upgrade tests pending |

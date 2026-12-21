@@ -66,7 +66,7 @@ cp .env.example .env
 openssl rand -hex 32
 ```
 
-Paste the generated value into `INTERNAL_HMAC_KEY` in `.env` for the development provider mock. Generate workload certificates and set `LOCAL_UID` / `LOCAL_GID` in `.env` to the outputs of `id -u` / `id -g`, then start:
+Paste the generated value into `INTERNAL_HMAC_KEY` in `.env`; it only backs the development-only legacy HTTP compatibility switch for AI execution recovery, not the default mTLS paths. Generate workload certificates and set `LOCAL_UID` / `LOCAL_GID` in `.env` to the outputs of `id -u` / `id -g`, then start:
 
 ```bash
 bash scripts/generate_dev_tls.sh
@@ -76,7 +76,6 @@ curl -fsS http://localhost:3000/v1/healthz
 curl -fsS http://localhost:3000/v1/readyz
 curl -fsS http://localhost:3001/healthz
 curl -fsS http://localhost:8000/healthz
-curl -fsS http://localhost:8082/healthz
 python3 scripts/verify_structure.py
 ```
 
@@ -112,7 +111,7 @@ The complete template is [`.env.example`](.env.example). The following values ma
 | `SUPERVISOR_GRPC_ADDRESS` (Go worker) | `localhost:50052` | `root-supervisor:50052` |
 | `AI_GRPC_ADDRESS` (supervisor) | `localhost:50053` | `ai-capabilities:50053` |
 | `CALENDAR_GRPC_ADDRESS` (API/worker) | `localhost:50051` | `calendar-service:50051` (internal, unpublished ports) |
-| `INTERNAL_HMAC_KEY` | Your generated secret, at least 32 characters | Development provider-router only; default AI/calendar paths use per-workload mTLS |
+| `INTERNAL_HMAC_KEY` | Your generated secret, at least 32 characters | Development-only legacy HTTP compatibility switch for AI execution recovery; default AI/calendar/provider-router paths all use per-workload mTLS |
 
 `NODE_ENV=development` is the local setting. `API_PORT=3000` and `SUPERVISOR_PORT=3001` are the default service ports.
 

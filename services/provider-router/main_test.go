@@ -1,29 +1,36 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"net/http/httptest"
-	"strconv"
+	"net/url"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestSignature(t *testing.T) {
-	secret := "unit-test-secret-value-at-least-32-characters"
-	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	body := []byte(`{"tenantId":"test"}`)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts + "."))
-	mac.Write(body)
-	sig := hex.EncodeToString(mac.Sum(nil))
-	if !authorized(body, ts, sig, secret, time.Now()) {
-		t.Fatal("valid signature was denied")
+func callerCert(t *testing.T, identity string) *x509.Certificate {
+	t.Helper()
+	uri, err := url.Parse("spiffe://lawpilot.local/" + identity)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if authorized([]byte(`{"tenantId":"other"}`), ts, sig, secret, time.Now()) {
-		t.Fatal("forged body was authorized")
+	return &x509.Certificate{Subject: pkix.Name{CommonName: identity}, URIs: []*url.URL{uri}}
+}
+
+func TestWorkloadIdentityRequiresBoundSPIFFEURIAndCN(t *testing.T) {
+	t.Setenv("WORKLOAD_TRUST_DOMAIN", "lawpilot.local")
+	cnOnly := &x509.Certificate{Subject: pkix.Name{CommonName: "integration-service"}}
+	if workloadIdentity(cnOnly, "integration-service") {
+		t.Fatal("CN-only certificate accepted")
+	}
+	bound := callerCert(t, "integration-service")
+	if !workloadIdentity(bound, "integration-service") {
+		t.Fatal("valid workload identity rejected")
+	}
+	if workloadIdentity(bound, "execution-worker") {
+		t.Fatal("wrong workload identity accepted")
 	}
 }
 func TestManifestDoesNotClaimClioSupport(t *testing.T) {
@@ -35,22 +42,41 @@ func TestManifestDoesNotClaimClioSupport(t *testing.T) {
 		t.Fatal("unimplemented Clio adapter advertises live capabilities")
 	}
 }
-
+func TestInternalRoutesRejectCallersWithoutIntegrationServiceIdentity(t *testing.T) {
+	handler := newHandler()
+	t.Setenv("WORKLOAD_TRUST_DOMAIN", "lawpilot.local")
+	noCert := httptest.NewRequest("GET", "/internal/manifest/mock", nil)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, noCert)
+	if res.Code != 401 {
+		t.Fatalf("no client cert: got %d want 401", res.Code)
+	}
+	wrongIdentity := httptest.NewRequest("GET", "/internal/manifest/mock", nil)
+	wrongIdentity.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{callerCert(t, "execution-worker")}}
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, wrongIdentity)
+	if res.Code != 401 {
+		t.Fatalf("wrong workload identity: got %d want 401", res.Code)
+	}
+	authorized := httptest.NewRequest("GET", "/internal/manifest/mock", nil)
+	authorized.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{callerCert(t, "integration-service")}}
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, authorized)
+	if res.Code != 200 {
+		t.Fatalf("authorized caller: got %d want 200: %s", res.Code, res.Body.String())
+	}
+}
 func TestInvokeRejectsTrailingJSONAndInvalidTenant(t *testing.T) {
-	secret := "unit-test-secret-value-at-least-32-characters"
+	handler := newHandler()
 	valid := `{"tenantId":"11111111-1111-4111-8111-111111111111","principalId":"user","providerId":"mock","capabilityId":"matter.read.v1","resourceId":"22222222-2222-4222-8222-222222222222","operationId":"read-1"}`
 	for _, test := range []struct {
 		body   string
 		status int
 	}{{valid, 200}, {valid + ` {"extra":true}`, 400}, {strings.Replace(valid, "11111111-1111-4111-8111-111111111111", "bad", 1), 400}, {strings.Replace(valid, "matter.read.v1", "arbitrary.write.v1", 1), 422}} {
-		ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(ts + "." + test.body))
 		req := httptest.NewRequest("POST", "/internal/invoke", strings.NewReader(test.body))
-		req.Header.Set("X-Lawpilot-Timestamp", ts)
-		req.Header.Set("X-Lawpilot-Signature", hex.EncodeToString(mac.Sum(nil)))
+		req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{callerCert(t, "integration-service")}}
 		res := httptest.NewRecorder()
-		newHandler(secret).ServeHTTP(res, req)
+		handler.ServeHTTP(res, req)
 		if res.Code != test.status {
 			t.Fatalf("got %d want %d: %s", res.Code, test.status, res.Body.String())
 		}

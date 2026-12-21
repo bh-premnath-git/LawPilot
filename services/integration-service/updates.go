@@ -79,6 +79,9 @@ func (s *Service) DecideProviderUpdate(ctx context.Context, r *pb.DecideProvider
 	if !validID(r.OperationId) || (r.Decision != "approve" && r.Decision != "reject") {
 		return nil, bad("INVALID_PROVIDER_DECISION")
 	}
+	if !hasRole(callerRoles(ctx), "lawyer", "firm_admin") {
+		return nil, status.Error(codes.PermissionDenied, "KEYCLOAK_ROLE_REQUIRED")
+	}
 	reply := new(pb.ProviderProposalResponse)
 	who := actor(ctx)
 	err = s.tx(ctx, tenant, func(tx pgx.Tx) error {

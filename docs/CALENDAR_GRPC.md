@@ -13,7 +13,7 @@ This slice implements a PostgreSQL-owned native calendar. Clio/calendar OAuth, w
 | Go reminder worker | Go calendar | Reference-only `LoadReminderWork` / `DeliverReminder`, mTLS `execution-worker`; current stored actor/entry revision reauthorized before delivery |
 | Dispatcher / workers | Temporal | Temporal SDK, existing local development server; production Temporal identity/TLS configuration remains pending |
 
-Other components are not silently converted: the development provider-router remains an HMAC HTTP mock, Rust processing is isolated stdio, and database access uses scoped SQL roles. Internal gRPC ports are not published by Compose. AI execution HTTP is disabled by default; the old process-recovery fixture explicitly enables its development-only compatibility switch. No unencrypted fallback is used for gRPC.
+Other components are not silently converted: the development provider-router is now also mTLS workload-authenticated (caller must present an `integration-service` certificate), Rust processing is isolated stdio, and database access uses scoped SQL roles. Internal gRPC ports are not published by Compose. AI execution HTTP is disabled by default; the old process-recovery fixture explicitly enables its development-only compatibility switch. No unencrypted fallback is used for gRPC.
 
 Workload identity is verified from the CA-validated certificate CN and an explicit caller allowlist. This is local workload authentication, not a managed production identity/rotation system. The certificate CA is powerful: only provision authorized workload identities. AI requests contain trusted execution context; calendar public contracts contain no client-selectable actor field.
 
@@ -23,7 +23,6 @@ Workload identity is verified from the CA-validated certificate CN and an explic
 cp .env.example .env
 bash scripts/generate_dev_tls.sh
 # Put the outputs of `id -u` and `id -g` in LOCAL_UID/LOCAL_GID in .env.
-# Set INTERNAL_HMAC_KEY to a random 32+ character secret for the dev provider mock.
 docker compose --env-file .env up --build -d
 ```
 

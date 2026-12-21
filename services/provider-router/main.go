@@ -1,9 +1,8 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -40,27 +38,64 @@ type Response struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// Local transport authentication only. Production: workload identity with mTLS.
-func authorized(body []byte, ts, sig, secret string, now time.Time) bool {
-	if len(secret) < 32 || len(ts) != 13 || len(sig) != 64 {
-		return false
+// Workload mTLS authentication: only a caller presenting a client certificate
+// bound to the expected SPIFFE workload identity may reach an /internal/ route.
+// Mirrors packages/workload.Identity; duplicated (stdlib-only, no new module
+// dependency) because this legacy, non-default service should not take on the
+// rest of that package's dependency graph for two small checks.
+func trustDomain() string {
+	if value := os.Getenv("WORKLOAD_TRUST_DOMAIN"); value != "" {
+		return value
 	}
-	n, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil || abs(now.UnixMilli()-n) > 60_000 {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts))
-	mac.Write([]byte("."))
-	mac.Write(body)
-	given, err := hex.DecodeString(sig)
-	return err == nil && hmac.Equal(mac.Sum(nil), given)
+	return "lawpilot.local"
 }
-func abs(n int64) int64 {
-	if n < 0 {
-		return -n
+func workloadIdentity(cert *x509.Certificate, expected string) bool {
+	if cert.Subject.CommonName != expected {
+		return false
 	}
-	return n
+	domain := trustDomain()
+	for _, uri := range cert.URIs {
+		if uri.Scheme == "spiffe" && uri.Host == domain && uri.Path == "/"+expected && uri.RawQuery == "" && uri.Fragment == "" {
+			return true
+		}
+	}
+	return os.Getenv("APP_ENV") == "development" && os.Getenv("WORKLOAD_ALLOW_LEGACY_CN") == "true"
+}
+
+// authorizedCaller allows only integration-service, the service this legacy
+// adapter was superseded by, to reach /internal/ routes.
+func authorizedCaller(r *http.Request) bool {
+	return r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && workloadIdentity(r.TLS.PeerCertificates[0], "integration-service")
+}
+func roots(path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("invalid trust bundle")
+	}
+	return pool, nil
+}
+func serverTLSConfig(ca, cert, key string) (*tls.Config, error) {
+	makeConfig := func() (*tls.Config, error) {
+		pool, err := roots(ca)
+		if err != nil {
+			return nil, err
+		}
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			return nil, err
+		}
+		return &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool, Certificates: []tls.Certificate{pair}}, nil
+	}
+	initial, err := makeConfig()
+	if err != nil {
+		return nil, err
+	}
+	initial.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return makeConfig() }
+	return initial, nil
 }
 func manifest(id string) (Manifest, bool) {
 	switch id {
@@ -88,7 +123,7 @@ type Matter struct {
 
 var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-func newHandler(secret string) http.Handler {
+func newHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"service": "provider-router", "status": "up", "liveClio": "not_implemented"})
@@ -98,12 +133,11 @@ func newHandler(secret string) http.Handler {
 			jsonOut(w, 405, Response{Error: "method_not_allowed"})
 			return
 		}
-		id := strings.TrimPrefix(r.URL.Path, "/internal/manifest/")
-		// INTERNAL endpoint: require signed empty payload.
-		if !authorized(nil, r.Header.Get("X-Lawpilot-Timestamp"), r.Header.Get("X-Lawpilot-Signature"), secret, time.Now()) {
+		if !authorizedCaller(r) {
 			jsonOut(w, 401, Response{Error: "unauthorized"})
 			return
 		}
+		id := strings.TrimPrefix(r.URL.Path, "/internal/manifest/")
 		m, ok := manifest(id)
 		if !ok {
 			jsonOut(w, 404, Response{Error: "provider_not_found"})
@@ -116,14 +150,14 @@ func newHandler(secret string) http.Handler {
 			jsonOut(w, 405, Response{Error: "method_not_allowed"})
 			return
 		}
+		if !authorizedCaller(r) {
+			jsonOut(w, 401, Response{Error: "unauthorized"})
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
 			jsonOut(w, 413, Response{Error: "request_too_large"})
-			return
-		}
-		if !authorized(raw, r.Header.Get("X-Lawpilot-Timestamp"), r.Header.Get("X-Lawpilot-Signature"), secret, time.Now()) {
-			jsonOut(w, 401, Response{Error: "unauthorized"})
 			return
 		}
 		var in Request
@@ -161,13 +195,20 @@ func newHandler(secret string) http.Handler {
 	})
 	return mux
 }
+func required(name string) string {
+	value := os.Getenv(name)
+	if value == "" {
+		log.Fatalf("%s is required", name)
+	}
+	return value
+}
 func main() {
-	secret := os.Getenv("INTERNAL_HMAC_KEY")
-	if len(secret) < 32 {
-		log.Fatal("INTERNAL_HMAC_KEY must be >= 32 characters")
+	tlsConfig, err := serverTLSConfig(required("GRPC_CA_FILE"), required("GRPC_SERVER_CERT_FILE"), required("GRPC_SERVER_KEY_FILE"))
+	if err != nil {
+		log.Fatal("mTLS configuration invalid")
 	}
 	addr := ":8082"
 	fmt.Println("provider-router listening on", addr)
-	server := &http.Server{Addr: addr, Handler: newHandler(secret), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
-	log.Fatal(server.ListenAndServe())
+	server := &http.Server{Addr: addr, Handler: newHandler(), TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Fatal(server.ListenAndServeTLS("", ""))
 }

@@ -135,7 +135,6 @@ func main() {
 		log.Fatal("SUPERVISOR_GRPC_ADDRESS is required")
 	}
 	w.RegisterWorkflow(workflows.AIExecutionWorkflow)
-	w.RegisterWorkflow(workflows.LawyerApprovalWorkflow)
 	w.RegisterActivityWithOptions(actions.Run, activity.RegisterOptions{Name: "ExecuteAI"})
 	w.RegisterActivityWithOptions(actions.Fail, activity.RegisterOptions{Name: "FailExecution"})
 	log.Println("execution worker started")

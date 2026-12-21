@@ -19,8 +19,24 @@ import (
 )
 
 type principalKey struct{}
+type rolesKey struct{}
 
 func actor(ctx context.Context) string { value, _ := ctx.Value(principalKey{}).(string); return value }
+
+// callerRoles returns the Keycloak realm roles carried by the verified end-user
+// access token, or nil for workload-only calls that never presented one.
+func callerRoles(ctx context.Context) []string { value, _ := ctx.Value(rolesKey{}).([]string); return value }
+
+func hasRole(roles []string, allowed ...string) bool {
+	for _, role := range roles {
+		for _, want := range allowed {
+			if role == want {
+				return true
+			}
+		}
+	}
+	return false
+}
 func Credentials(ca, certificate, key string) (credentials.TransportCredentials, error) {
 	return workload.ServerCredentials(ca, certificate, key)
 }
@@ -79,11 +95,16 @@ func Authenticator(ctx context.Context, issuer, jwks, audience, environment stri
 			return nil, status.Error(codes.Unauthenticated, "INVALID_ACCESS_TOKEN")
 		}
 		var claims struct {
-			Type string `json:"typ"`
+			Type        string `json:"typ"`
+			RealmAccess struct {
+				Roles []string `json:"roles"`
+			} `json:"realm_access"`
 		}
 		if token.Claims(&claims) != nil || claims.Type != "Bearer" || strings.TrimSpace(token.Subject) == "" || token.IssuedAt.IsZero() || token.IssuedAt.After(time.Now().Add(time.Minute)) {
 			return nil, status.Error(codes.Unauthenticated, "INVALID_ACCESS_TOKEN")
 		}
-		return next(context.WithValue(ctx, principalKey{}, token.Subject), req)
+		authenticated := context.WithValue(ctx, principalKey{}, token.Subject)
+		authenticated = context.WithValue(authenticated, rolesKey{}, claims.RealmAccess.Roles)
+		return next(authenticated, req)
 	}, nil
 }

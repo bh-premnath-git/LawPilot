@@ -110,8 +110,11 @@ function identity(role) {
     KEYCLOAK_JWKS_URL: issuer + "/certs",
     KEYCLOAK_AUDIENCE: "lawpilot-api",
   };
-  const jwt = (sub) =>
-    new SignJWT({ typ: "Bearer" })
+  const jwt = (sub, roles) =>
+    new SignJWT({
+      typ: "Bearer",
+      ...(roles ? { realm_access: { roles } } : {}),
+    })
       .setProtectedHeader({ alg: "RS256", kid: key.kid })
       .setIssuer(issuer)
       .setAudience("lawpilot-api")
@@ -120,7 +123,8 @@ function identity(role) {
       .setExpirationTime("10m")
       .sign(privateKey);
   const token = await jwt(owner),
-    reviewToken = await jwt(reviewer);
+    // Draft/template approval also requires the Keycloak lawyer/firm_admin realm role.
+    reviewToken = await jwt(reviewer, ["lawyer"]);
   await pool.query(
     "INSERT INTO tenants VALUES($1,'Synthetic configured test')",
     [tenant],

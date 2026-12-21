@@ -63,6 +63,9 @@ func (s *Service) DecideTemplate(ctx context.Context, r *pb.TemplateDecisionRequ
 	if !validID(r.TemplateId) || (r.Decision != "approve" && r.Decision != "revoke") {
 		return nil, bad("INVALID_TEMPLATE_DECISION")
 	}
+	if !hasRole(callerRoles(ctx), "lawyer", "firm_admin") {
+		return nil, status.Error(codes.PermissionDenied, "KEYCLOAK_ROLE_REQUIRED")
+	}
 	reply := new(pb.TemplateResponse)
 	err = s.tx(ctx, tenant, func(tx pgx.Tx) error {
 		if err := tenantCapability(ctx, tx, tenant, actor(ctx), "template.approve"); err != nil {
@@ -240,6 +243,9 @@ func (s *Service) DecideLegalReview(ctx context.Context, r *pb.ReviewRequest) (*
 	}
 	if !validID(r.ExecutionId) || len(r.ExpectedSha256) != 64 || (r.Decision != "approve" && r.Decision != "reject") {
 		return nil, bad("INVALID_LEGAL_REVIEW")
+	}
+	if !hasRole(callerRoles(ctx), "lawyer", "firm_admin") {
+		return nil, status.Error(codes.PermissionDenied, "KEYCLOAK_ROLE_REQUIRED")
 	}
 	reply := &pb.ReviewResponse{ExecutionId: r.ExecutionId, ArtifactSha256: r.ExpectedSha256}
 	err = s.tx(ctx, tenant, func(tx pgx.Tx) error {

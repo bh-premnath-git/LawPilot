@@ -54,6 +54,7 @@ func TestConfiguredDraftRequiresDistinctReviewAndCurrentSources(t *testing.T) {
 	}
 	exec("UPDATE ai_executions SET result=$3,status='awaiting_review' WHERE tenant_id=$1 AND id=$2", f.tenant, id, bytes)
 	reviewerCtx := context.WithValue(ctx, principalKey{}, reviewer)
+	lawyerCtx := context.WithValue(reviewerCtx, rolesKey{}, []string{"lawyer"})
 	preview, err := f.s.GetLegalReview(reviewerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id})
 	if err != nil || preview.Artifact == nil {
 		t.Fatal("review preview", err)
@@ -61,10 +62,13 @@ func TestConfiguredDraftRequiresDistinctReviewAndCurrentSources(t *testing.T) {
 	if _, err = f.s.DecideLegalReview(f.ctx(), &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: preview.ArtifactSha256, Decision: "approve"}); err == nil {
 		t.Fatal("self approval accepted")
 	}
-	if _, err = f.s.DecideLegalReview(reviewerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: digest("wrong"), Decision: "approve"}); err == nil {
+	if _, err = f.s.DecideLegalReview(reviewerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: preview.ArtifactSha256, Decision: "approve"}); err == nil {
+		t.Fatal("approval accepted without a Keycloak lawyer/firm_admin role")
+	}
+	if _, err = f.s.DecideLegalReview(lawyerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: digest("wrong"), Decision: "approve"}); err == nil {
 		t.Fatal("wrong artifact accepted")
 	}
-	decision, err := f.s.DecideLegalReview(reviewerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: preview.ArtifactSha256, Decision: "approve"})
+	decision, err := f.s.DecideLegalReview(lawyerCtx, &pb.ReviewRequest{Scope: f.scope(), ExecutionId: id, ExpectedSha256: preview.ArtifactSha256, Decision: "approve"})
 	if err != nil || decision.State != "completed" {
 		t.Fatal("distinct approval", err)
 	}
@@ -135,6 +139,10 @@ func TestTemplateApprovalIsDistinctAndRevocationBlocksGeneration(t *testing.T) {
 		t.Fatal("self approval accepted")
 	}
 	reviewCtx := context.WithValue(ctx, principalKey{}, reviewer)
+	if _, err = f.s.DecideTemplate(reviewCtx, decision); err == nil {
+		t.Fatal("approval accepted without a Keycloak lawyer/firm_admin role")
+	}
+	reviewCtx = context.WithValue(reviewCtx, rolesKey{}, []string{"firm_admin"})
 	if _, err = f.s.DecideTemplate(reviewCtx, decision); err != nil {
 		t.Fatal(err)
 	}

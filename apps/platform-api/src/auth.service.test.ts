@@ -20,6 +20,12 @@ test('Keycloak access-token verification rejects invalid identity credentials', 
   const token = (changes: Record<string, unknown> = {}) => new SignJWT({ ...claims, ...changes }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).sign(privateKey);
   try {
     assert.equal(await auth.subject(`bearer ${await token()}`), 'user-1');
+    assert.deepEqual(await auth.roles(`Bearer ${await token()}`), []);
+    assert.deepEqual(
+      await auth.roles(`Bearer ${await token({ realm_access: { roles: ['lawyer', 'firm_admin'] } })}`),
+      ['lawyer', 'firm_admin'],
+    );
+    assert.deepEqual(await auth.roles(`Bearer ${await token({ realm_access: 'not-an-object' })}`), []);
     for (const changes of [{ iss: 'https://attacker.example' }, { aud: 'other-api' }, { exp: now - 10 }, { exp: undefined }, { iat: undefined }, { sub: '' }, { typ: 'ID' }, { typ: 'Refresh' }, { nbf: now + 300 }]) {
       await assert.rejects(auth.subject(`Bearer ${await token(changes)}`), { status: 401 });
     }

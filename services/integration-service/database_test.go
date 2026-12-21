@@ -83,7 +83,7 @@ func TestOAuthSyncAndDistinctApprovedUpdate(t *testing.T) {
 	defer server.Close()
 	s := &Service{Pool: pool, Providers: map[string]*Provider{"generic-rest": {ID: "generic-rest", Base: server.URL, AuthorizeURL: server.URL + "/authorize", TokenURL: server.URL + "/token", ClientID: "client", ClientSecret: "secret", Redirect: "https://local.invalid/callback", HTTP: server.Client(), TimeZone: "UTC"}}, Keys: &Keyring{Active: "one", Keys: map[string]string{"one": base64.StdEncoding.EncodeToString(make([]byte, 32))}}, Writes: true}
 	actorCtx := context.WithValue(ctx, principalKey{}, who)
-	reviewCtx := context.WithValue(ctx, principalKey{}, reviewer)
+	reviewCtx := context.WithValue(context.WithValue(ctx, principalKey{}, reviewer), rolesKey{}, []string{"lawyer"})
 	scope := &pb.Scope{TenantId: tenant}
 	created, err := s.CreateConnection(actorCtx, &pb.CreateConnectionRequest{Scope: scope, ProviderId: "generic-rest", IdempotencyKey: uuid.NewString()})
 	if err != nil {
@@ -138,6 +138,10 @@ func TestOAuthSyncAndDistinctApprovedUpdate(t *testing.T) {
 	decision := &pb.DecideProviderUpdateRequest{Scope: scope, OperationId: proposal.OperationId, ArtifactSha256: proposal.ArtifactSha256, Decision: "approve", IdempotencyKey: uuid.NewString()}
 	if _, err = s.DecideProviderUpdate(actorCtx, decision); err == nil {
 		t.Fatal("self approval accepted")
+	}
+	roleless := context.WithValue(ctx, principalKey{}, reviewer)
+	if _, err = s.DecideProviderUpdate(roleless, decision); err == nil {
+		t.Fatal("approval accepted without a Keycloak lawyer/firm_admin role")
 	}
 	if _, err = s.DecideProviderUpdate(reviewCtx, decision); err != nil {
 		t.Fatal(err)
